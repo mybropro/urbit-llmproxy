@@ -9,12 +9,12 @@
 #     and has %llmproxy installed with hosting toggled ON.
 #   - test2 ship is reachable at $T2 (default http://localhost:8081)
 #     and has %llmproxy installed.
-#   - Both ships' HTTP ports accept unauthenticated localhost requests
-#     (Eyre's default behavior).
+#   - Both ships' login codes are supplied via T1_CODE and T2_CODE env vars
+#     (from `+code` in each ship's dojo).
 #   - test2's %llmproxy-client points its `node` at test1 (set via the UI or via
 #     the SET_T2_NODE_TO_T1 var below — script does it idempotently).
 #
-# Run: bash tests/e2e.sh
+# Run: T1_CODE=<code> T2_CODE=<code> bash tests/e2e.sh
 #
 # Exits 0 on full pass, 1 on any failure.
 
@@ -22,6 +22,12 @@ set -u
 
 T1="${T1:-http://localhost:80}"
 T2="${T2:-http://localhost:8081}"
+T1_CODE="${T1_CODE:-}"
+T2_CODE="${T2_CODE:-}"
+T1_COOKIES="/tmp/e2e-t1.cookies"
+T2_COOKIES="/tmp/e2e-t2.cookies"
+T1_CSRF=""
+T2_CSRF=""
 
 # Filled in at startup
 T1_SHIP=""
@@ -56,11 +62,59 @@ run() {
   fi
 }
 
-# Configure the %llmproxy-client at $1 via /llmproxy/ui POST.
+cookie_jar_for() {
+  if [[ "$1" == "$T1" ]]; then
+    printf '%s' "$T1_COOKIES"
+  else
+    printf '%s' "$T2_COOKIES"
+  fi
+}
+
+csrf_for() {
+  if [[ "$1" == "$T1" ]]; then
+    printf '%s' "$T1_CSRF"
+  else
+    printf '%s' "$T2_CSRF"
+  fi
+}
+
+login_ship() {
+  local base="$1" code="$2" jar="$3"
+  if [[ -z "$code" ]]; then
+    echo "$(color red 'fatal:') missing login code for $base (set T1_CODE/T2_CODE from +code)" >&2
+    exit 1
+  fi
+  rm -f "$jar"
+  local status
+  status=$(curl -sS --max-time 10 -c "$jar" -o /dev/null -w '%{http_code}' \
+    -X POST "$base/~/login" --data-urlencode "password=$code")
+  if [[ "$status" != "204" && "$status" != "200" && "$status" != "302" && "$status" != "303" ]]; then
+    echo "$(color red 'fatal:') login failed for $base (HTTP $status)" >&2
+    exit 1
+  fi
+}
+
+ui_get() {
+  local base="$1"
+  local jar
+  jar=$(cookie_jar_for "$base")
+  curl -sS --max-time 5 -b "$jar" "$base/llmproxy/ui"
+}
+
+fetch_csrf() {
+  local base="$1"
+  ui_get "$base" | grep -oE 'name="csrf" value="[^"]+"' | head -1 | sed -E 's/name="csrf" value="([^"]+)"/\1/'
+}
+
+# Configure the %llmproxy-client at $1 via authenticated /llmproxy/ui POST.
 ui_post() {
   local base="$1"; shift
-  curl -sS --max-time 10 -X POST "$base/llmproxy/ui" \
+  local jar csrf
+  jar=$(cookie_jar_for "$base")
+  csrf=$(csrf_for "$base")
+  curl -sS --max-time 10 -b "$jar" -X POST "$base/llmproxy/ui" \
     -H 'content-type: application/x-www-form-urlencoded' \
+    --data-urlencode "csrf=$csrf" \
     "$@" -o /dev/null
 }
 
@@ -114,8 +168,7 @@ assert_body_contains() {
   fi
 }
 
-# Read the @p of a ship from Eyre's session cookie. Reliable regardless
-# of UI state (hosting on/off, what node the client is pointed at, etc).
+# Read the @p of a ship from Eyre's session cookie (works even on 307 redirect).
 ship_of() {
   local base="$1"
   curl -sSI --max-time 5 "$base/llmproxy/ui" \
@@ -137,6 +190,14 @@ setup_ships() {
     echo "$(color red 'fatal:') could not determine T2 ship at $T2"
     exit 1
   fi
+  login_ship "$T1" "$T1_CODE" "$T1_COOKIES"
+  login_ship "$T2" "$T2_CODE" "$T2_COOKIES"
+  T1_CSRF=$(fetch_csrf "$T1")
+  T2_CSRF=$(fetch_csrf "$T2")
+  if [[ -z "$T1_CSRF" || -z "$T2_CSRF" ]]; then
+    echo "$(color red 'fatal:') could not extract CSRF token from /llmproxy/ui"
+    exit 1
+  fi
   printf '%s T1=%s @%s\n' "$(color dim '·')" "$T1" "$T1_SHIP"
   printf '%s T2=%s @%s\n' "$(color dim '·')" "$T2" "$T2_SHIP"
   # Point T2's %llmproxy-client at T1's node (idempotent)
@@ -153,11 +214,11 @@ reset_t1() {
   # also confirms current state).
   ui_post "$T1" --data-urlencode "action=set-policy-ships" --data-urlencode "ships="
   # If we landed on blacklist, toggle to whitelist
-  if curl -sS --max-time 5 "$T1/llmproxy/ui" | grep -q 'blacklist (everyone'; then
+  if ui_get "$T1" | grep -q 'blacklist (everyone'; then
     ui_post "$T1" --data-urlencode "action=toggle-policy-mode"
   fi
   # Ensure hosting is on (if it shows 'turn on hosting', toggle)
-  if curl -sS --max-time 5 "$T1/llmproxy/ui" | grep -q '>turn on hosting<'; then
+  if ui_get "$T1" | grep -q '>turn on hosting<'; then
     ui_post "$T1" --data-urlencode "action=toggle-hosting"
   fi
   sleep 1   # let the queued client → node pokes settle
@@ -165,10 +226,32 @@ reset_t1() {
 
 # ─── test scenarios ────────────────────────────────────────────────────
 
-# 1. UI smoke
-test_ui_renders() {
+# 1. UI smoke & auth gates
+test_ui_unauth_get_redirects() {
   local code
   code=$(curl -sS --max-time 5 -o /tmp/e2e-body -w '%{http_code}' "$T1/llmproxy/ui")
+  assert_status "$code" "307"
+}
+
+test_ui_unauth_post_rejected() {
+  local code
+  code=$(curl -sS --max-time 5 -o /tmp/e2e-body -w '%{http_code}' \
+    -X POST "$T1/llmproxy/ui" \
+    --data-urlencode "action=toggle-hosting")
+  assert_status "$code" "401"
+}
+
+test_ui_auth_post_without_csrf_rejected() {
+  local code
+  code=$(curl -sS --max-time 5 -b "$T1_COOKIES" -o /tmp/e2e-body -w '%{http_code}' \
+    -X POST "$T1/llmproxy/ui" \
+    --data-urlencode "action=toggle-hosting")
+  assert_status "$code" "403"
+}
+
+test_ui_renders() {
+  local code
+  code=$(curl -sS --max-time 5 -b "$T1_COOKIES" -o /tmp/e2e-body -w '%{http_code}' "$T1/llmproxy/ui")
   assert_status "$code" "200" || return 1
   assert_body_contains "<summary>Use as a client</summary>"
 }
@@ -291,8 +374,9 @@ test_models_endpoint_also_token_gated() {
 test_generate_token_works_as_bearer() {
   reset_t1
   local resp tok
-  resp=$(curl -sS --max-time 5 -X POST "$T1/llmproxy/ui" \
+  resp=$(curl -sS --max-time 5 -b "$T1_COOKIES" -X POST "$T1/llmproxy/ui" \
     -H 'content-type: application/x-www-form-urlencoded' \
+    --data-urlencode "csrf=$T1_CSRF" \
     --data-urlencode 'action=generate-api-token')
   tok=$(printf '%s' "$resp" | grep -oE 'sk-[a-z0-9.-]+' | head -1)
   if [[ -z "$tok" ]]; then
@@ -307,13 +391,15 @@ test_generate_token_works_as_bearer() {
 
 test_generate_token_is_random() {
   local r1 r2 t1 t2
-  r1=$(curl -sS --max-time 5 -X POST "$T1/llmproxy/ui" \
+  r1=$(curl -sS --max-time 5 -b "$T1_COOKIES" -X POST "$T1/llmproxy/ui" \
     -H 'content-type: application/x-www-form-urlencoded' \
+    --data-urlencode "csrf=$T1_CSRF" \
     --data-urlencode 'action=generate-api-token')
   t1=$(printf '%s' "$r1" | grep -oE 'sk-[a-z0-9.-]+' | head -1)
   sleep 1
-  r2=$(curl -sS --max-time 5 -X POST "$T1/llmproxy/ui" \
+  r2=$(curl -sS --max-time 5 -b "$T1_COOKIES" -X POST "$T1/llmproxy/ui" \
     -H 'content-type: application/x-www-form-urlencoded' \
+    --data-urlencode "csrf=$T1_CSRF" \
     --data-urlencode 'action=generate-api-token')
   t2=$(printf '%s' "$r2" | grep -oE 'sk-[a-z0-9.-]+' | head -1)
   if [[ -z "$t1" || -z "$t2" ]]; then
@@ -340,12 +426,12 @@ test_models_reflects_backend_advertised() {
 
 # 8. UI invariants
 test_invite_uses_publisher_atP() {
-  curl -sS --max-time 5 -o /tmp/e2e-body "$T1/llmproxy/ui"
+  curl -sS --max-time 5 -b "$T1_COOKIES" -o /tmp/e2e-body "$T1/llmproxy/ui"
   assert_body_contains "|install $T1_SHIP %llmproxy"
 }
 
 test_api_endpoint_shows_full_url() {
-  curl -sS --max-time 5 -o /tmp/e2e-body "$T1/llmproxy/ui"
+  curl -sS --max-time 5 -b "$T1_COOKIES" -o /tmp/e2e-body "$T1/llmproxy/ui"
   assert_body_contains "POST http://localhost"
   assert_body_contains "/llmproxy/v1/chat/completions"
 }
@@ -357,6 +443,9 @@ main() {
   setup_ships
 
   printf '\n  ui & endpoints\n'
+  run "unauth GET /llmproxy/ui → 307"         test_ui_unauth_get_redirects
+  run "unauth POST /llmproxy/ui → 401"        test_ui_unauth_post_rejected
+  run "auth POST without CSRF → 403"          test_ui_auth_post_without_csrf_rejected
   run "ui renders"                            test_ui_renders
   run "GET /v1/models returns list"           test_models_endpoint
   run "invite uses publisher @p"              test_invite_uses_publisher_atP

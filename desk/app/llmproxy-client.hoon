@@ -77,16 +77,31 @@
       ::  Surfaced in the UI and via scry for debugging.
       telemetry=(list client-telemetry-entry:llmproxy)
   ==
++$  state-2
+  $:  %2
+      nonce=@ud
+      node=@p
+      models=(list @t)
+      backend=@t
+      backend-key=@t
+      client-api-token=@t
+      policy=access-policy:llmproxy
+      hosting=?
+      pending=(map @ud pending-client)
+      pending-config=(map @ud [eyre-id=@ta api-base=@t])
+      telemetry=(list client-telemetry-entry:llmproxy)
+      csrf-token=@t
+  ==
 ::  Union of every state shape this agent has ever shipped. on-load casts
 ::  the persisted state to this and migrates forward to the current shape.
 ::  RULE: once a version ships, freeze its +$; any shape change adds a new
 ::  +$ state-N (with a fresh %N tag) and a migration arm in on-load. Never
 ::  reshape a tagged version in place — that breaks the cast on upgrade.
-+$  versioned-state  $%(state-0 state-1)
++$  versioned-state  $%(state-0 state-1 state-2)
 ++  telemetry-cap  20
 --
 ::
-=|  state-1
+=|  state-2
 =*  state  -
 ::
 =>  |%
@@ -158,6 +173,7 @@
               hosting=?
               now=@da
               client-telemetry=(list client-telemetry-entry:llmproxy)
+              csrf=@t
           ==
       ^-  (list card)
       =/  poke-card=card
@@ -165,7 +181,7 @@
       =/  node-tel  (scry-node-telemetry our now hosting)
       =/  http-cards
         %+  give-simple-payload:app:server  eid
-        (manx-response (ui-page our publisher api-base node models backend backend-key-set client-api-token-set new-pol hosting now client-telemetry node-tel 'policy updated' '' ''))
+        (manx-response (ui-page our publisher api-base node models backend backend-key-set client-api-token-set new-pol hosting now client-telemetry node-tel csrf 'policy updated' '' ''))
       [poke-card http-cards]
     ::
     ::  Build the config UI page.
@@ -183,6 +199,7 @@
               now=@da
               client-telemetry=(list client-telemetry-entry:llmproxy)
               node-telemetry=(list node-telemetry-entry:llmproxy)
+              csrf=@t
               msg=@t
               test-prompt=@t
               test-response=@t
@@ -194,6 +211,7 @@
       =/  api-base-text=tape  (trip api-base)
       =/  models-text=tape  (trip (list-to-csv models))
       =/  backend-text=tape  (trip backend)
+      =/  csrf-text=tape  (trip csrf)
       =/  policy-mode=tape  (trip (policy-mode-text access-policy))
       =/  policy-ships=tape  (trip (policy-ships-csv access-policy))
       =/  toggle-target=@t
@@ -353,6 +371,7 @@
                   ;button(type "button", onclick "navigator.clipboard.writeText(document.getElementById('curl-ex').textContent);this.textContent='copied!';"): copy
               ==
           ;form(method "post", action "/llmproxy/ui")
+            ;input(type "hidden", name "csrf", value "{csrf-text}");
             ;input(type "hidden", name "action", value "set-node");
             ;label: route requests to this ship's %llmproxy-node
             ;br;
@@ -360,6 +379,7 @@
             ;button(type "submit"): update node
           ==
           ;form(method "post", action "/llmproxy/ui")
+            ;input(type "hidden", name "csrf", value "{csrf-text}");
             ;label: api token (clients send as Authorization: Bearer ...; leave empty to disable auth)
             ;br;
             ;input(type "password", name "token", placeholder "your-shared-secret", size "60");
@@ -377,6 +397,7 @@
               ;small: Send a prompt through to confirm the connection works.
             ==
           ;form(method "post", action "/llmproxy/ui", onsubmit "var b=this.querySelector('button');b.disabled=true;b.textContent='waiting for response...';")
+            ;input(type "hidden", name "csrf", value "{csrf-text}");
             ;input(type "hidden", name "action", value "test");
             ;label: model
             ;br;
@@ -401,6 +422,7 @@
               ;small: Let other ships connect to your LLM inference.
             ==
           ;form(method "post", action "/llmproxy/ui")
+            ;input(type "hidden", name "csrf", value "{csrf-text}");
             ;input(type "hidden", name "action", value "toggle-hosting");
             ;button(type "submit"):"{?:(hosting "turn off hosting" "turn on hosting")}"
           ==
@@ -415,12 +437,13 @@
                   ;dd:"{?:(backend-key-set "(set)" "(none)")}"
                 ==
                 ;form(method "post", action "/llmproxy/ui")
+                  ;input(type "hidden", name "csrf", value "{csrf-text}");
                   ;input(type "hidden", name "action", value "set-backend-and-key");
                   ;label: where your local OpenAI-compatible inference server lives
                   ;br;
                   ;input(type "text", name "backend", value "{backend-text}", placeholder "http://localhost:11434/v1/chat/completions", size "60");
                   ;br;
-                  ;label: api key to send to your local OpenAI-compatible server (leave empty to keep current)
+                  ;label: api key to send to your local OpenAI-compatible server (leave empty to keep current when URL is unchanged)
                   ;br;
                   ;input(type "password", name "key", placeholder "sk-...", size "60");
                   ;br;
@@ -432,6 +455,7 @@
                   ;button(type "submit"): update backend
                 ==
                 ;form(method "post", action "/llmproxy/ui")
+                  ;input(type "hidden", name "csrf", value "{csrf-text}");
                   ;input(type "hidden", name "action", value "refresh-models");
                   ;p
                     ;small: Models are auto-discovered from your backend's /v1/models endpoint when you change the backend URL. Click below if your backend's model list has changed.
@@ -449,10 +473,12 @@
                   ;dd:"{policy-ships}"
                 ==
                 ;form(method "post", action "/llmproxy/ui")
+                  ;input(type "hidden", name "csrf", value "{csrf-text}");
                   ;input(type "hidden", name "action", value "toggle-policy-mode");
                   ;button(type "submit"):"{toggle-label}"
                 ==
                 ;form(method "post", action "/llmproxy/ui")
+                  ;input(type "hidden", name "csrf", value "{csrf-text}");
                   ;input(type "hidden", name "action", value "set-policy-ships");
                   ;label: ships (comma-separated @ps; replaces the whole list)
                   ;br;
@@ -586,7 +612,7 @@
     ==
   :_  %=  this
           state
-        :*  %1
+        :*  %2
             nonce=0
             node=default-node
             models=~
@@ -598,6 +624,7 @@
             pending=~
             pending-config=~
             telemetry=~
+            csrf-token=(rsh [3 2] (scot %uv (sham eny.bowl)))
         ==
       ==
   [bind-card watch-cards]
@@ -613,15 +640,35 @@
   ::  flag back to defaults. Add a +$ state-N and an arm below per change;
   ::  never reshape a shipped version in place.
   =/  s  !<(versioned-state old-state)
+  =/  fresh-csrf=@t  (rsh [3 2] (scot %uv (sham eny.bowl)))
   =.  state
     ?-  -.s
-        %1  s
+        %2
+      ?:  =('' csrf-token.s)  s(csrf-token fresh-csrf)
+      s
     ::
-    ::  state-0 → state-1: drop any in-flight pending entries (their
+    ::  state-1 → state-2: add CSRF secret token for /llmproxy/ui forms.
+        %1
+      :*  %2
+          nonce.s
+          node.s
+          models.s
+          backend.s
+          backend-key.s
+          client-api-token.s
+          policy.s
+          hosting.s
+          pending.s
+          pending-config.s
+          telemetry.s
+          fresh-csrf
+      ==
+    ::
+    ::  state-0 → state-2: drop any in-flight pending entries (their
     ::  old shape lacks `started` and we can't reconstruct latency),
-    ::  init telemetry empty.
+    ::  init telemetry empty, add CSRF secret token.
         %0
-      :*  %1
+      :*  %2
           nonce.s
           node.s
           models.s
@@ -633,6 +680,7 @@
           *(map @ud pending-client)
           pending-config.s
           *(list client-telemetry-entry:llmproxy)
+          fresh-csrf
       ==
     ==
   `this
@@ -642,6 +690,7 @@
   ^-  (quip card _this)
   ?+    mark  (on-poke:def mark vase)
       %noun
+    ?>  =(src.bowl our.bowl)
     =/  cmd
       !<  $%  [%set-node target=@p]
               [%set-models ms=(list @t)]
@@ -703,10 +752,14 @@
     =/  =request:http  request.inbound-request
     =/  rl  (parse-request-line:server url.request)
     =/  api-base=@t  (derive-api-base inbound-request)
-    ::  GET /llmproxy/ui — config page
+    ::  GET /llmproxy/ui — config page (requires Eyre login as our ship)
     ?:  ?&  ?=(%'GET' method.request)
             ?=([%llmproxy %ui ~] site.rl)
         ==
+      ?.  ?&(authenticated.inbound-request =(src.bowl our.bowl))
+        :_  this
+        %+  give-simple-payload:app:server  eyre-id
+        (login-redirect:gen:server request)
       =/  fresh-models=(list @t)
         ?.  =(node.state our.bowl)  models.state
         =/  scried=(unit (list @t))
@@ -719,16 +772,24 @@
       =/  node-tel  (scry-node-telemetry our.bowl now.bowl hosting.state)
       :_  this(models fresh-models)
       %+  give-simple-payload:app:server  eyre-id
-      (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state fresh-models backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel '' '' ''))
+      (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state fresh-models backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state '' '' ''))
     ::
-    ::  POST /llmproxy/ui — handle config form submissions
+    ::  POST /llmproxy/ui — handle config form submissions (requires Eyre login as our ship + origin/CSRF)
     ?:  ?&  ?=(%'POST' method.request)
             ?=([%llmproxy %ui ~] site.rl)
         ==
+      ?.  ?&(authenticated.inbound-request =(src.bowl our.bowl))
+        :_  this
+        (give-simple-payload:app:server eyre-id [[401 ~] `(as-octs:mimes:html 'unauthorized: login required')])
       =/  body=@t
         ?~  body.request  ''
         q.u.body.request
       =/  fields  (parse-form-body body)
+      ?.  ?&  (origin-ok header-list.request)
+              (csrf-ok csrf-token.state (~(get by fields) 'csrf'))
+          ==
+        :_  this
+        (give-simple-payload:app:server eyre-id [[403 ~] `(as-octs:mimes:html 'forbidden: invalid csrf token or origin')])
       =/  act  (~(get by fields) 'action')
       ::  Scry once per request for node telemetry; reused across branches
       ::  that don't toggle hosting.
@@ -738,12 +799,12 @@
         ?:  |(?=(~ raw) =('' u.raw))
           :_  this
           %+  give-simple-payload:app:server  eyre-id
-          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'missing node value' '' ''))
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'missing node value' '' ''))
         =/  parsed  (slaw %p u.raw)
         ?~  parsed
           :_  this
           %+  give-simple-payload:app:server  eyre-id
-          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel (cat 3 'invalid @p: ' u.raw) '' ''))
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state (cat 3 'invalid @p: ' u.raw) '' ''))
         =/  resub-cards=(list card)
           :~  [%pass /models %agent [node.state %llmproxy-node] %leave ~]
               [%pass /models %agent [u.parsed %llmproxy-node] %watch /models]
@@ -763,7 +824,7 @@
         :_  this(node u.parsed, models fresh-models)
         %+  weld  resub-cards
         %+  give-simple-payload:app:server  eyre-id
-        (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base u.parsed fresh-models backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'node updated' '' ''))
+        (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base u.parsed fresh-models backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'node updated' '' ''))
       ?:  ?&  ?=(^ act)  =('generate-api-token' u.act)  ==
         ::  Eyre intercepts Authorization: Bearer 0v... as a session lookup,
         ::  so prefix with 'sk-' (and drop the 0v) to keep it out of that path.
@@ -771,27 +832,28 @@
           (cat 3 'sk-' (rsh [3 2] (scot %uv (sham eny.bowl))))
         :_  this(client-api-token new-token)
         %+  give-simple-payload:app:server  eyre-id
-        (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) %.y policy.state hosting.state now.bowl telemetry.state node-tel (cat 3 'new api token (copy now, you cannot see it again): ' new-token) '' ''))
+        (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) %.y policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state (cat 3 'new api token (copy now, you cannot see it again): ' new-token) '' ''))
       ?:  ?&  ?=(^ act)  =('set-client-api-token' u.act)  ==
         =/  raw  (~(get by fields) 'token')
         =/  tok=@t  ?~(raw '' u.raw)
         :_  this(client-api-token tok)
         %+  give-simple-payload:app:server  eyre-id
-        (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' tok) policy.state hosting.state now.bowl telemetry.state node-tel ?:(=('' tok) 'api token disabled' 'api token set') '' ''))
+        (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' tok) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state ?:(=('' tok) 'api token disabled' 'api token set') '' ''))
       ?:  ?&  ?=(^ act)  =('refresh-models' u.act)  ==
         =/  poke-card=card
           [%pass /refresh-models %agent [our.bowl %llmproxy-node] %poke %noun !>([%refresh-models ~])]
         =/  http-cards
           %+  give-simple-payload:app:server  eyre-id
-          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'refreshing models from backend...' '' ''))
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'refreshing models from backend...' '' ''))
         :_  this
         [poke-card http-cards]
       ::  Merged backend + api key form. Backend URL is required and always
-      ::  updated. The api key field is tri-state: leaving it blank keeps
-      ::  the current value; typing a new value replaces it; ticking
-      ::  `clear-key` removes the existing key (and beats out any value
-      ::  typed in the field, so an accidental keystroke doesn't override
-      ::  the explicit "remove" intent).
+      ::  validated. The api key field is tri-state when the URL is unchanged:
+      ::  leaving it blank keeps the current value; typing a new value replaces
+      ::  it; ticking `clear-key` removes the existing key (and beats out any
+      ::  value typed in the field). Changing the URL while a key is set
+      ::  requires either a new key or `clear-key` so the saved key is never
+      ::  silently forwarded to a new host.
       ::
       ::  Response is deferred: we poke the node (single atomic
       ::  set-backend-and-key, triggers one /v1/models fetch) and stash the
@@ -803,12 +865,23 @@
         ?:  |(?=(~ raw-backend) =('' u.raw-backend))
           :_  this
           %+  give-simple-payload:app:server  eyre-id
-          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'missing backend url' '' ''))
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'missing backend url' '' ''))
         =/  new-backend=@t  u.raw-backend
+        ?.  (valid-backend-url new-backend)
+          :_  this
+          %+  give-simple-payload:app:server  eyre-id
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'invalid backend url: must be http(s) and end in /chat/completions' '' ''))
         =/  raw-key  (~(get by fields) 'key')
         =/  typed-key=@t  ?~(raw-key '' u.raw-key)
         =/  clear-key=?  ?=(^ (~(get by fields) 'clear-key'))
         =/  change-key=?  |(clear-key !=('' typed-key))
+        ?:  ?&  !=(new-backend backend.state)
+                !=('' backend-key.state)
+                !change-key
+            ==
+          :_  this
+          %+  give-simple-payload:app:server  eyre-id
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state %.y !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'backend url changed with an existing api key: enter a new key or check "remove existing api key"' '' ''))
         =/  new-key=@t  ?:(clear-key '' typed-key)
         =/  effective-key=@t  ?:(change-key new-key backend-key.state)
         =/  n=@ud  +(nonce.state)
@@ -843,6 +916,7 @@
           now.bowl
           telemetry.state
           new-node-tel
+          csrf-token.state
           ?:(new-hosting 'hosting on' 'hosting off')
           ''
           ''
@@ -854,7 +928,7 @@
               %blacklist  [%whitelist ships.policy.state]
           ==
         :_  this(policy np)
-        (policy-cards our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base eyre-id np node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) hosting.state now.bowl telemetry.state)
+        (policy-cards our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base eyre-id np node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) hosting.state now.bowl telemetry.state csrf-token.state)
       ?:  ?&  ?=(^ act)  =('set-policy-ships' u.act)  ==
         =/  raw  (~(get by fields) 'ships')
         =/  ship-strs=(list @t)
@@ -869,14 +943,14 @@
               %blacklist  [%blacklist ships]
           ==
         :_  this(policy np)
-        (policy-cards our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base eyre-id np node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) hosting.state now.bowl telemetry.state)
+        (policy-cards our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base eyre-id np node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) hosting.state now.bowl telemetry.state csrf-token.state)
       ?:  ?&  ?=(^ act)  =('test' u.act)  ==
         =/  prompt-raw  (~(get by fields) 'prompt')
         =/  model-raw  (~(get by fields) 'model')
         ?:  |(?=(~ prompt-raw) =('' u.prompt-raw))
           :_  this
           %+  give-simple-payload:app:server  eyre-id
-          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'enter a prompt to test' '' ''))
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'enter a prompt to test' '' ''))
         =/  model=@t
           ?~  model-raw
             ?~  models.state  'llama3.1:8b'
@@ -895,7 +969,7 @@
         ==
       :_  this
       %+  give-simple-payload:app:server  eyre-id
-      (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'unknown action' '' ''))
+      (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'unknown action' '' ''))
     ::  GET /llmproxy/v1/models
     ?:  ?&  ?=(%'GET' method.request)
             ?=([%llmproxy %v1 %models ~] site.rl)
@@ -1004,7 +1078,7 @@
           %+  turn  ~(tap by pending-config.state)
           |=  [n=@ud entry=[eyre-id=@ta api-base=@t]]
           %+  give-simple-payload:app:server  eyre-id.entry
-          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base.entry node.state ms backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'backend updated and models refreshed' '' ''))
+          (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base.entry node.state ms backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'backend updated and models refreshed' '' ''))
         :_  this(models ms, pending-config ~)
         http-cards
       ==
@@ -1131,6 +1205,7 @@
               now.bowl
               telemetry.state
               node-tel
+              csrf-token.state
               'test response below'
               prompt.u.rec
               (extract-content text.tc)
@@ -1187,7 +1262,7 @@
     =/  node-tel  (scry-node-telemetry our.bowl now.bowl hosting.state)
     :_  this(pending-config (~(del by pending-config.state) n))
     %+  give-simple-payload:app:server  eyre-id.u.entry
-    (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base.u.entry node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel 'backend updated; model refresh still pending, reload to check' '' ''))
+    (manx-response (ui-page our.bowl (pub-of-llmproxy our.bowl now.bowl) api-base.u.entry node.state models.state backend.state !=('' backend-key.state) !=('' client-api-token.state) policy.state hosting.state now.bowl telemetry.state node-tel csrf-token.state 'backend updated; model refresh still pending, reload to check' '' ''))
   (on-arvo:def wire sign-arvo)
 ::
 ++  on-leave  on-leave:def

@@ -115,6 +115,7 @@
   ^-  (quip card _this)
   ?+  mark  (on-poke:def mark vase)
       %noun
+    ?>  =(src.bowl our.bowl)
     =/  cmd
       !<  $%  [%set-backend url=@t]
               [%set-backend-key key=@t]

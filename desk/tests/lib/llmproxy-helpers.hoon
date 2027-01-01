@@ -104,6 +104,49 @@
       !>(`(unit @t)`~)
       !>((get-header:lph 'missing' hdrs))
   ==
+::
+++  test-csrf-ok
+  ^-  tang
+  ;:  weld
+    %+  expect-eq  !>(%.y)  !>((csrf-ok:lph 'abc123' `'abc123'))
+    %+  expect-eq  !>(%.n)  !>((csrf-ok:lph 'abc123' `'wrong'))
+    %+  expect-eq  !>(%.n)  !>((csrf-ok:lph 'abc123' ~))
+    %+  expect-eq  !>(%.n)  !>((csrf-ok:lph '' `''))
+    %+  expect-eq  !>(%.n)  !>((csrf-ok:lph '' ~))
+  ==
+::
+++  test-origin-ok
+  ^-  tang
+  ;:  weld
+    ::  omitting both Origin and Sec-Fetch-Site passes (non-browser callers
+    ::  remain gated by Eyre login + CSRF token)
+    %+  expect-eq  !>(%.y)  !>((origin-ok:lph ~))
+    %+  expect-eq  !>(%.y)  !>((origin-ok:lph ~[['host'^'localhost:8093']]))
+    ::  same-origin http + port, https, and mixed case
+    %+  expect-eq  !>(%.y)
+      !>((origin-ok:lph ~[['sec-fetch-site'^'same-origin'] ['origin'^'http://localhost:8093'] ['host'^'localhost:8093']]))
+    %+  expect-eq  !>(%.y)
+      !>((origin-ok:lph ~[['origin'^'https://ship.example.com'] ['host'^'ship.example.com']]))
+    %+  expect-eq  !>(%.y)
+      !>((origin-ok:lph ~[['origin'^'HTTP://LOCALHOST:8093'] ['Host'^'localhost:8093']]))
+    ::  cross-site / same-site rejected
+    %+  expect-eq  !>(%.n)
+      !>((origin-ok:lph ~[['sec-fetch-site'^'cross-site'] ['origin'^'http://localhost:8093'] ['host'^'localhost:8093']]))
+    %+  expect-eq  !>(%.n)
+      !>((origin-ok:lph ~[['sec-fetch-site'^'same-site']]))
+    ::  mismatched Origin vs Host rejected
+    %+  expect-eq  !>(%.n)
+      !>((origin-ok:lph ~[['origin'^'https://evil.example'] ['host'^'localhost:8093']]))
+    ::  Origin: null rejected
+    %+  expect-eq  !>(%.n)
+      !>((origin-ok:lph ~[['origin'^'null'] ['host'^'localhost:8093']]))
+    ::  Origin present with missing Host rejected
+    %+  expect-eq  !>(%.n)
+      !>((origin-ok:lph ~[['origin'^'http://localhost:8093']]))
+    ::  Origin with trailing slash rejected
+    %+  expect-eq  !>(%.n)
+      !>((origin-ok:lph ~[['origin'^'http://localhost:8093/'] ['host'^'localhost:8093']]))
+  ==
 ::                                                  ::
 ::::                  string utilities              ::
 ::                                                  ::
