@@ -43,6 +43,47 @@
   =/  auth  (get-header 'authorization' headers)
   ?~  auth  %.n
   =((cat 3 'Bearer ' token) u.auth)
+::
+::  Returns true iff expected CSRF token is non-empty and matches submitted.
+++  csrf-ok
+  |=  [expected=@t submitted=(unit @t)]
+  ^-  ?
+  ?&  !=('' expected)
+      ?=(^ submitted)
+      =(expected u.submitted)
+  ==
+::
+::  Strip http:// or https:// from an Origin header (case-insensitive)
+::  and return the lowercased authority (host[:port]), or ~ if malformed.
+++  strip-origin-scheme
+  |=  origin=@t
+  ^-  (unit @t)
+  =/  low=tape  (cass (trip origin))
+  ?:  =("http://" (scag 7 low))
+    `(crip (slag 7 low))
+  ?:  =("https://" (scag 8 low))
+    `(crip (slag 8 low))
+  ~
+::
+::  Verify browser same-origin headers when present.
+::  - If Sec-Fetch-Site is present, require 'same-origin'.
+::  - If Origin is present, require its authority to match Host
+::    (case-insensitively). 'null' or missing Host is rejected.
+::  - Callers omitting both headers pass here and remain gated by
+::    Eyre login + the secret CSRF token.
+++  origin-ok
+  |=  headers=header-list:http
+  ^-  ?
+  =/  sfs  (get-header 'sec-fetch-site' headers)
+  ?:  ?&(?=(^ sfs) !=("same-origin" (cass (trip u.sfs))))
+    %.n
+  =/  orig  (get-header 'origin' headers)
+  ?~  orig  %.y
+  =/  orig-host  (strip-origin-scheme u.orig)
+  ?~  orig-host  %.n
+  =/  host  (get-header 'host' headers)
+  ?~  host  %.n
+  =((trip u.orig-host) (cass (trip u.host)))
 ::                                                  ::
 ::::                  string utilities              ::
 ::                                                  ::
